@@ -221,6 +221,29 @@ table.st th:first-child,table.st td:first-child{text-align:left}
 .hx-saved>button{flex:0 0 auto}
 .hx-paste{font:inherit;font-size:16px;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);resize:vertical}
 /* hx:css:end */
+/* pause:css:start */
+/* paused games (shared): the choice sheet, the paused list, and the one-line link. Uses the app's colors. */
+.pz-modal{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.5)}
+.pz-sheet{width:100%;max-width:600px;max-height:88vh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;box-sizing:border-box;background:var(--surface,#fff);color:var(--ink,#111);border-radius:18px 18px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px}
+@media (prefers-reduced-motion:no-preference){.pz-new{animation:pz-up .18s ease-out}}
+@keyframes pz-up{from{transform:translateY(24px);opacity:0}}
+.pz-sheet h2{margin:0;font-size:22px;line-height:1.2}
+.pz-sheet h2:focus{outline:none}
+.pz-hint{margin:0;font-size:14px;line-height:1.45;color:var(--muted,#666)}
+.pz-err{margin:0;padding:10px 12px;border-radius:10px;font-weight:600;font-size:14px;color:var(--err,var(--bad,var(--red,#b3261e)));background:var(--err-bg,var(--bad-bg,var(--warn-bg,rgba(179,38,30,.1))))}
+.pz-sheet .pz-big{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;min-height:60px;padding:12px 14px;font-size:18px;font-weight:700;line-height:1.25;text-align:center}
+.pz-big small{font-size:13.5px;font-weight:600;opacity:.85}
+.pz-list{display:flex;flex-direction:column}
+.pz-game{display:flex;flex-direction:column;gap:8px;padding-block:12px;border-top:1px solid var(--line,#ddd)}
+.pz-game:first-child{border-top:0;padding-top:0}
+.pz-game:last-child{padding-bottom:0}
+.pz-score{font-size:17px;line-height:1.35;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pz-btns{display:flex;gap:8px}
+.pz-btns>button{min-height:48px;font-size:16px;font-weight:700;padding:10px 16px}
+.pz-btns>.pz-go{flex:1}
+.pz-btns>.pz-del{flex:0 0 auto;min-width:112px;color:var(--err,var(--red,var(--bad,#b3261e)));border-color:currentColor}
+.pz-line{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:8px 14px;font-size:15px;font-weight:700;text-align:left}
+/* pause:css:end */
 /* ai:css:start */
 /* Claude helper (shared): the full-screen sheet, the Ask card, and the camera buttons. Uses the app's colors. */
 .cai-modal{position:fixed;inset:0;z-index:70;background:var(--bg,#fff);color:var(--ink,#111);display:flex;flex-direction:column}
@@ -709,6 +732,7 @@ function guideView(){
       <li>Tap “Done pegging.” The app walks through each hand in the right order, then the crib.</li>
       <li>Tap the count, or use “Check with the cards” to have the app score the hand for you.</li>
       <li>The game ends automatically the moment someone hits 121.</li></ol></section>
+    <section><h3>Pause and come back</h3><p>To set a game aside, tap “New game,” then “Pause this game.” It's kept just as it is: the score, the dealer, whose count is next and the match. Paused games wait at the top of the setup screen, and any number can wait there. Tap “Resume” to pick one up. While you're playing, tap the “paused game” line above the board to switch: the game you're in is paused for you. Paused games stay on this phone and aren't part of a History backup.</p></section>
     <section><h3>Glossary</h3>
       <ul><li><b>Nineteen:</b> a zero hand. No hand can actually score 19.</li>
       <li><b>Muggins:</b> an optional house rule. If someone undercounts their hand, an opponent can call “muggins” and take the missed points.</li>
@@ -722,6 +746,7 @@ function startNewHand(){
   const dealer = prev ? (prev.dealer + 1) % state.seats.length : state.setup.firstDealer;
   state.hands.push({ dealer, starter:null, step:"peg", ci:0 });
 }
+function newGame(){ state.phase = "setup"; state.hands = []; state.events = []; calc = null; starterPick = null; save(); render(); }
 function afterScore(){ countPick = null; calc = null; save(); render(); }
 
 document.addEventListener("click", e => {
@@ -790,7 +815,7 @@ document.addEventListener("click", e => {
       calc = null; starterPick = null; countPick = null; save(); render(); window.scrollTo(0,0); break;
     }
     case "newsetup": state.phase = "setup"; state.hands = []; state.events = []; save(); render(); break;
-    case "newgame": confirmThen("new", ()=>{ state.phase = "setup"; state.hands = []; state.events = []; calc = null; starterPick = null; save(); render(); }); break;
+    case "newgame": confirmThen("new", newGame); break; // mid-game, the paused games module asks instead
   }
 });
 document.addEventListener("input", e => {
@@ -910,6 +935,8 @@ const hx = (() => {
     return t.map((_, i) => i).filter(i => t[i] === best);
   }
   const isDone = g => !!g.done;
+  // Games set aside to finish later, if this app has the paused games module (it comes after this one, so look each time).
+  const paused = id => !!window.cardsPause && window.cardsPause.has(id);
 
   // ----- keep the archive in step with the current game -----
   // A game is saved as soon as its first round is scored. Starting a new game (or undoing back to nothing)
@@ -1071,12 +1098,12 @@ const hx = (() => {
         const others = t.filter((_, i) => !w.includes(i));
         const runner = others.length ? (g.lowWins ? Math.min(...others) : Math.max(...others)) : null;
         status = w.length > 1 ? `${lead} tied` : `${lead} won${runner != null ? ` by ${num(Math.abs(t[w[0]] - runner))}` : ""}`;
-      } else status = `<span class="hx-tag">${current ? "In progress" : "Unfinished"}</span> after ${plural(g.rounds.length, unitOne, unitMany)}`;
+      } else status = `<span class="hx-tag">${current ? "In progress" : paused(g.id) ? "Paused" : "Unfinished"}</span> after ${plural(g.rounds.length, unitOne, unitMany)}`;
       const open = ui.game === g.id, del = "del-" + g.id;
       return `<div class="hx-game">
         <div class="hx-meta"><b>${e(whenTxt(g.date))}</b><span class="hint">${status}${g.note ? ` · ${e(g.note)}` : ""}</span></div>
         <div class="hx-scores num">${order.map(i => `<span class="${g.done && w.includes(i) ? "hx-win" : ""}">${e(sideLabel(g.sides[i]))} <b>${num(t[i])}</b></span>`).join(" · ")}</div>
-        <div class="btnrow hx-btns"><button class="small" type="button" data-hx="game" data-id="${e(g.id)}" id="hx-g-${e(g.id)}">${open ? "Hide scorecard" : "Scorecard"}</button><button class="small" type="button" data-hx="sres" data-id="${e(g.id)}" id="hx-s-${e(g.id)}">${ui.copied === g.id ? "Copied ✓" : "Share"}</button>${!g.done && !current ? `<button class="small" type="button" data-hx="fin" data-id="${e(g.id)}" id="hx-f-${e(g.id)}">${ui.confirm === "fin-" + g.id ? "Tap to finish" : "Mark finished"}</button>` : ""}${current ? "" : `<button class="small danger" type="button" data-hx="del" data-id="${e(g.id)}" id="hx-d-${e(g.id)}">${ui.confirm === del ? "Tap to delete" : "Delete"}</button>`}</div>
+        <div class="btnrow hx-btns"><button class="small" type="button" data-hx="game" data-id="${e(g.id)}" id="hx-g-${e(g.id)}">${open ? "Hide scorecard" : "Scorecard"}</button><button class="small" type="button" data-hx="sres" data-id="${e(g.id)}" id="hx-s-${e(g.id)}">${ui.copied === g.id ? "Copied ✓" : "Share"}</button>${!g.done && !current ? paused(g.id) ? window.cardsPause.resumeButton(g.id) : `<button class="small" type="button" data-hx="fin" data-id="${e(g.id)}" id="hx-f-${e(g.id)}">${ui.confirm === "fin-" + g.id ? "Tap to finish" : "Mark finished"}</button>` : ""}${current ? "" : `<button class="small danger" type="button" data-hx="del" data-id="${e(g.id)}" id="hx-d-${e(g.id)}">${ui.confirm === del ? "Tap to delete" : "Delete"}</button>`}</div>
         ${open ? scorecard(g) : ""}
       </div>`;
     }).join("");
@@ -1150,7 +1177,7 @@ const hx = (() => {
     if (!list) { ui.msg = `That file isn't a ${HX.title} backup.`; return; }
     ui.msg = merge(list);
   }
-  // Adds games this phone doesn't have; a game it has is replaced only by a more complete copy (never the one being played).
+  // Adds games this phone doesn't have; a game it has is replaced only by a more complete copy (never one being played or paused).
   function merge(list) {
     let added = 0, updated = 0, skipped = 0, bad = 0;
     list.forEach(g => {
@@ -1159,7 +1186,7 @@ const hx = (() => {
       const copy = JSON.parse(JSON.stringify(g));
       if (isNaN(new Date(copy.date))) copy.date = new Date().toISOString();
       if (k < 0) { games.push(copy); added++; }
-      else if (g.id !== state.hxId && (g.done && !games[k].done || g.rounds.length > games[k].rounds.length)) { games[k] = copy; updated++; }
+      else if (g.id !== state.hxId && !paused(g.id) && (g.done && !games[k].done || g.rounds.length > games[k].rounds.length)) { games[k] = copy; updated++; }
       else skipped++;
     });
     persist();
@@ -1284,10 +1311,13 @@ const hx = (() => {
     if (a === "open") { ui.open = true; ui.msg = ""; render(); window.scrollTo(0, 0); }
     else if (a === "back") { ui.open = false; ui.sel = null; ui.game = null; render(); window.scrollTo(0, 0); }
     else if (a === "game") { ui.game = ui.game === b.dataset.id ? null : b.dataset.id; render(); }
-    else if (a === "del") confirmThen("del-" + b.dataset.id, () => { games = games.filter(g => g.id !== b.dataset.id); persist(); render(); });
+    else if (a === "del") confirmThen("del-" + b.dataset.id, () => {
+      if (paused(b.dataset.id) && !window.cardsPause.forget(b.dataset.id)) return render(); // the paused copy goes too
+      games = games.filter(g => g.id !== b.dataset.id); persist(); render();
+    });
     // an unfinished game that isn't being played (abandoned, or copied in from another phone or icon) can be closed out: best total wins
     else if (a === "fin") confirmThen("fin-" + b.dataset.id, () => {
-      const g = games.find(x => x.id === b.dataset.id); if (!g || g.done || g.id === state.hxId) return;
+      const g = games.find(x => x.id === b.dataset.id); if (!g || g.done || g.id === state.hxId || paused(g.id)) return;
       const t = totalsOf(g), best = g.lowWins ? Math.min(...t) : Math.max(...t);
       g.done = true; g.winners = t.map((_, i) => i).filter(i => t[i] === best); g.updated = new Date().toISOString();
       persist(); render();
@@ -1307,7 +1337,9 @@ const hx = (() => {
     if (ev.target.id === "hx-file" && ev.target.files && ev.target.files[0]) ev.target.files[0].text().then(restore, () => { ui.msg = "Couldn't read that file."; }).then(render);
   });
 
-  return { sync, view, button, note, saved, shareButton, isOpen: () => ui.open, games: () => games };
+  function close() { clearTimeout(ui.timer); Object.assign(ui, { open: false, sel: null, game: null, confirm: null }); }
+
+  return { sync, view, button, note, saved, shareButton, close, isOpen: () => ui.open, games: () => games };
 })();
 // Wrap the app's own save() and render(): every save keeps the archive current, and History takes over the screen while open.
 {
@@ -1321,6 +1353,246 @@ const hx = (() => {
 // A game already on this phone when History arrived is saved right away (dated now).
 hx.sync(); save();
 /* hx:js:end */
+/* pause:js:start */
+// Paused games adapter: Cribbage.
+const PZ = {
+  app: "cribbage", key: KEY, unit: ["hand", "hands"],
+  over: () => winner() != null,
+  // Between two games of a match the last one is finished but the match isn't: a swap keeps it.
+  keepOver: () => state.match.results.length > 0,
+  valid: s => s.phase === "play" && ["sides", "seats", "hands", "events"].every(k => Array.isArray(s[k])) && s.hands.length > 0 && !!s.setup && !!s.match && Array.isArray(s.match.results),
+  busy(){
+    if (countPick != null) return `a count of ${countPick} tapped but not scored`;
+    if (calc && (calc.cards.length || calc.r != null)) return "cards in the hand checker";
+    return starterPick && starterPick.r != null ? "a cut card half picked" : "";
+  },
+  clear(){
+    calc = null; starterPick = null; countPick = null; pstatsOpen = null;
+    clearTimeout(confirmTimer); confirmKey = null;
+    state.tab = "game";
+  },
+  reset: newGame,
+  summary(){
+    const h = curHand(), w = winner(), order = countOrder(h), wins = state.sides.map(() => 0);
+    const past = state.match.results.concat(w != null ? [{ w, sk: skunkOf(Math.min(...totals().filter((_, i) => i !== w))) }] : []);
+    past.forEach(r => { wins[r.w] += 1 + (r.sk || 0); }); // as matchLine()
+    const at = w != null ? "game over" : h.step === "peg" ? "pegging" : order[h.ci].crib ? "counting the crib" : `counting ${state.seats[order[h.ci].seat].name}'s hand`;
+    return {
+      sides: state.sides.map((s, i) => ({ name: s.name, players: state.seats.filter(x => x.side === i).map(x => x.name) })),
+      scores: totals(),
+      rounds: new Set(state.events.map(e => e.h)).size, // hands with points in them, as in History
+      note: `${at} · to ${state.target}` + (past.length ? ` · match ${wins.join("–")}` : "")
+    };
+  },
+  mount(api){
+    const setup = setupView, play = playView;
+    setupView = () => api.panel() + setup();
+    playView = () => api.line() + play();
+  }
+};
+/* ---------- paused games (shared module, same in every score app) ----------
+   Puts the game being played aside, whole, so another can be played and this one picked up later. Any number can be
+   paused. They're kept in localStorage under "<app>-paused-v1", apart from the saved game and History, and out of backups.
+   The app supplies an adapter, PZ (defined just above). Source and notes: card-night/source/pause/.
+   The one rule: a game is written to its new place, and that write checked, before it leaves the old one. If the app
+   dies in between, the game is in both places, never in neither, and the spare copy is dropped on the next load. */
+const pz = (() => {
+  const LKEY = PZ.app + "-paused-v1", SHOW = 3;
+  const one = (PZ.unit || ["round", "rounds"])[0], many = (PZ.unit || ["round", "rounds"])[1];
+  const ui = { mode: "", act: null, target: null, skipBusy: false, err: "", at: 0, confirm: null, timer: 0, all: false, back: null };
+  const e = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const plural = (n, w, ws) => `${n} ${n === 1 ? w : ws}`;
+  const clone = x => JSON.parse(JSON.stringify(x));
+  const newId = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  // ----- the game on the board -----
+  const playing = () => PZ.playing ? !!PZ.playing() : state.phase === "play";       // a game is on the board, finished or not
+  const underWay = () => playing() && !PZ.over();                                   // ...and it isn't finished
+  const worthKeeping = () => underWay() || (playing() && !!PZ.keepOver && !!PZ.keepOver()); // what a swap must not drop
+  const recId = s => (PZ.recId ? PZ.recId(s) : s.hxId) || null;                     // its History record
+  const detach = () => { if (PZ.detach) PZ.detach(); else state.hxId = null; delete state.pzId; };
+
+  // ----- storage -----
+  // Entries this version can't read stay in the stored array untouched; they just aren't shown.
+  const valid = p => !!p && typeof p.id === "string" && !!p.state && typeof p.state === "object" && !!p.sum && Array.isArray(p.sum.sides) && p.sum.sides.every(s => s && typeof s.name === "string") && Array.isArray(p.sum.scores)
+    && (!PZ.valid || (() => { try { return !!PZ.valid(p.state); } catch (err) { return false; } })());
+  function put(key, text) { try { localStorage.setItem(key, text); return localStorage.getItem(key) === text; } catch (err) { return false; } }
+  function stored() { try { return localStorage.getItem(LKEY); } catch (err) { return null; } }
+  function raw() { try { const a = JSON.parse(stored() || "[]"); return Array.isArray(a) ? a : null; } catch (err) { return null; } }
+  function putList(list) {
+    const was = stored();
+    if (was && !raw() && !put(LKEY + "-unreadable-" + Date.now(), was)) return false; // never write over what can't be read
+    return put(LKEY, JSON.stringify(list));
+  }
+  const isLive = p => playing() && ((!!state.pzId && state.pzId === p.id) || (!!p.rec && p.rec === recId(state)));
+  const list = () => (raw() || []).filter(p => valid(p) && !isLive(p));
+  const without = id => (raw() || []).filter(p => !p || p.id !== id);
+  const liveSaved = () => { try { return localStorage.getItem(PZ.key) === JSON.stringify(state); } catch (err) { return false; } };
+
+  // ----- pausing and resuming -----
+  const FULL = "This phone's storage is full or blocked, so the game couldn't be saved.";
+  // Writes the game on the board to the paused list. It's still on the board afterwards.
+  function shelve() {
+    const had = state.pzId;
+    // the same id goes on the game itself, so the two copies can be matched up if the app dies before the next step
+    state.pzId = newId(); save();
+    const was = clone(state); delete was.pzId;
+    const entry = { v: 1, id: state.pzId, at: new Date().toISOString(), rec: recId(was), sum: clone(PZ.summary()), state: was };
+    const rest = (raw() || []).filter(p => !p || !((had && p.id === had) || (entry.rec && p.rec === entry.rec)));
+    if (putList([entry].concat(rest))) return entry.id;
+    if (had) state.pzId = had; else delete state.pzId;
+    save();
+    return null;
+  }
+  // Puts the board back as it was after a write failed partway.
+  function undo(was, id) { state = was; save(); if (id && putList(without(id))) { delete state.pzId; save(); } render(); }
+
+  function pause() {
+    const id = shelve();
+    if (!id) return FULL + " Nothing has changed.";
+    const was = clone(state);
+    detach(); PZ.clear(); PZ.reset();
+    if (!liveSaved()) { undo(was, id); return FULL + " Nothing has changed."; }
+    window.scrollTo(0, 0);
+    return "";
+  }
+  function resume(id) {
+    if (!list().some(p => p.id === id)) return "That game isn't paused any more.";
+    const swapped = worthKeeping() ? shelve() : "";
+    if (swapped === null) return FULL + " Nothing has changed.";
+    const next = (raw() || []).find(p => p && p.id === id), was = clone(state);
+    state = clone(next.state); state.pzId = id;
+    PZ.clear(); save();
+    if (!liveSaved()) { undo(was, swapped); return FULL + " Nothing has changed."; }
+    tidy();
+    if (typeof hx !== "undefined" && hx.close) hx.close();
+    render();
+    if (typeof keepAwake === "function") keepAwake();
+    window.scrollTo(0, 0);
+    return "";
+  }
+  // Drops the paused copy of the game that's on the board (left by a resume, or by the app dying between two writes).
+  function tidy() {
+    const all = raw() || [], rest = all.filter(p => !p || !isLive(p));
+    if (rest.length !== all.length && !putList(rest)) return;
+    if (state.pzId) { delete state.pzId; save(); }
+  }
+  function remove(id) { return putList(without(id)); }
+
+  // ----- views -----
+  function label(s) { const p = Array.isArray(s.players) ? s.players : []; return p.length > 1 && (!s.name || /^(team|side) \d+$/i.test(s.name)) ? p.join(" & ") : s.name || p[0] || ""; }
+  function whenTxt(iso) {
+    const d = new Date(iso); if (isNaN(d)) return "Paused";
+    const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), ago = Math.round((day(new Date()) - day(d)) / 864e5);
+    const date = ago === 0 ? "today" : ago === 1 ? "yesterday" : d.toLocaleDateString(undefined, Object.assign({ month: "short", day: "numeric" }, d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }));
+    return `Paused ${date}, ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  }
+  function gameRow(p, at) {
+    const s = p.sum, n = +s.rounds || 0, names = s.sides.map(label), sure = ui.confirm === p.id;
+    return `<div class="pz-game"><div class="pz-score">${names.map((x, i) => `${e(x)} <b>${e(s.scores[i] == null ? "–" : s.scores[i])}</b>`).join(" · ")}</div>
+      <p class="pz-hint">${n ? plural(n, e(one), e(many)) : "Not scored yet"}${s.note ? ` · ${e(s.note)}` : ""}<br>${e(whenTxt(p.at))}</p>
+      <div class="pz-btns"><button type="button" class="primary pz-go" data-pz="resume" data-id="${e(p.id)}" id="pz-r-${at}-${e(p.id)}" aria-label="Resume ${e(names.join(", "))}">Resume</button><button type="button" class="pz-del" data-pz="del" data-id="${e(p.id)}" id="pz-d-${at}-${e(p.id)}">${sure ? "Tap to delete" : "Delete"}</button></div></div>`;
+  }
+  // The panel for the top of the setup screen. Empty when nothing is paused.
+  function panel() {
+    const all = list(); if (!all.length) return "";
+    const some = ui.all ? all : all.slice(0, SHOW);
+    return `<div class="panel" id="pz-panel"><h2>Paused ${all.length === 1 ? "game" : "games"}</h2>${ui.err && !ui.mode ? `<p class="pz-err" role="alert">${e(ui.err)}</p>` : ""}<div class="pz-list">${some.map(p => gameRow(p, "s")).join("")}</div>
+      ${all.length > SHOW ? `<button type="button" class="small" data-pz="all" id="pz-all">${ui.all ? "Show fewer" : `Show all ${all.length}`}</button>` : ""}</div>`;
+  }
+  // The slim line for the game screen.
+  function line() { const n = list().length; return n ? `<button type="button" class="ghost pz-line" data-pz="list" id="pz-line"><span>${plural(n, "paused game", "paused games")}</span><span aria-hidden="true">›</span></button>` : ""; }
+  // For an app whose New game button isn't on the game screen.
+  function button(text, cls) { return underWay() ? `<button type="button" class="${cls || "small ghost"}" data-pz="ask" id="pz-ask">${e(text || "Pause game")}</button>` : ""; }
+
+  function busyText() { if (ui.skipBusy || !worthKeeping() || !PZ.busy) return ""; try { return PZ.busy() || ""; } catch (err) { return ""; } }
+  function sheet() {
+    const err = ui.err ? `<p class="pz-err" role="alert">${e(ui.err)}</p>` : "";
+    const big = (act, text, sub, cls) => `<button type="button" class="pz-big ${cls || ""}" data-pz="${act}" id="pz-${act}"><span>${text}</span>${sub ? `<small>${sub}</small>` : ""}</button>`;
+    const head = t => `<h2 id="pz-title" tabindex="-1">${t}</h2>`;
+    if (ui.mode === "list") {
+      const all = list();
+      return head(all.length === 1 ? "Paused game" : "Paused games") + err + (worthKeeping() ? `<p class="pz-hint">Resuming one pauses the game you're in now.</p>` : "") +
+        (all.length ? `<div class="pz-list">${all.map(p => gameRow(p, "l")).join("")}</div>` : `<p class="pz-hint">No paused games.</p>`) + big("close", "Close");
+    }
+    const busy = busyText();
+    if (busy) return head("Finish this first?") + `<p class="pz-hint">You have ${e(busy)}. It won't be kept if you leave the game now.</p>` + big("close", "Go back to it", "", "primary") + big("drop", "Leave it out and go on");
+    if (ui.mode === "swap") return head("Switch games?") + err + big("swap", "Switch games", "This one is paused, just as it is", "primary") + big("close", "Keep playing");
+    return head("Start a new game?") + err + big("pause", "Pause this game", "Come back to it later, just as it is", "primary") + big("end", "End it", e(PZ.endNote || "Stop this game for good")) + big("close", "Keep playing");
+  }
+  function draw(fresh) {
+    let m = document.getElementById("pz-modal");
+    const app = document.getElementById("app");
+    if (!ui.mode) { if (m) m.remove(); if (app) app.inert = false; return; }
+    if (!m) { m = document.createElement("div"); m.id = "pz-modal"; m.className = "pz-modal"; m.dataset.pz = "shade"; document.body.appendChild(m); }
+    const old = m.firstElementChild, y = old ? old.scrollTop : 0, focus = document.activeElement && document.activeElement.id;
+    m.innerHTML = `<div class="pz-sheet${fresh ? " pz-new" : ""}" role="dialog" aria-modal="true" aria-labelledby="pz-title">${sheet()}</div>`;
+    m.firstElementChild.scrollTop = y;
+    if (app) app.inert = true;
+    const f = (!fresh && focus && document.getElementById(focus)) || document.getElementById("pz-title");
+    if (f) f.focus({ preventScroll: true });
+  }
+  function open(mode, more) { unconfirm(); Object.assign(ui, { mode, act: null, target: null, skipBusy: false, err: "", at: Date.now(), back: document.activeElement && document.activeElement.id }, more); draw(true); }
+  function close() {
+    const back = ui.back;
+    unconfirm(); ui.mode = ""; ui.err = ""; draw();
+    const f = back && document.getElementById(back); if (f) f.focus({ preventScroll: true });
+  }
+  const redraw = () => { if (ui.mode) draw(); render(); };
+  function unconfirm() { clearTimeout(ui.timer); ui.confirm = null; }
+  const ask = act => open("ask", { act: act || null });
+
+  function tryResume(id) {
+    // half-typed entries live outside the saved game, so ask before leaving one behind
+    if (busyText()) { open("swap", { target: id }); return; }
+    const err = resume(id);
+    if (err) { ui.err = err; redraw(); if (!ui.mode && !document.getElementById("pz-panel")) open("list", { err }); } else close();
+  }
+
+  // ----- events -----
+  // Runs before the app's own handler, so New game asks here while a game is under way. Any other time the app does what it always did.
+  document.addEventListener("click", ev => {
+    if (!ev.target.closest || ui.mode) return;
+    const b = ev.target.closest(PZ.newGame || '[data-act="newgame"]');
+    if (!b || b.disabled || !underWay()) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    ask(b.dataset.act);
+  }, true);
+  document.addEventListener("click", ev => {
+    const b = ev.target.closest && ev.target.closest("[data-pz]"); if (!b) return;
+    const a = b.dataset.pz, id = b.dataset.id;
+    if (a === "ask") ask();
+    else if (a === "list") open("list");
+    else if (a === "close" || (a === "shade" && ev.target === b && Date.now() - ui.at > 600)) close(); // a quick double tap on New game mustn't shut it again
+    else if (a === "drop") { ui.skipBusy = true; draw(true); }
+    else if (a === "pause") { const err = pause(); if (err) { ui.err = err; draw(); } else close(); }
+    else if (a === "end") { const act = ui.act; close(); if (PZ.end) PZ.end(act); else PZ.reset(); }
+    else if (a === "resume") tryResume(id);
+    else if (a === "swap") tryResume(ui.target);
+    else if (a === "all") { ui.all = !ui.all; render(); }
+    else if (a === "del") {
+      if (ui.confirm !== id) { unconfirm(); ui.confirm = id; ui.err = ""; ui.timer = setTimeout(() => { ui.confirm = null; redraw(); }, 3500); redraw(); return; }
+      unconfirm(); ui.err = remove(id) ? "" : "Couldn't delete it: this phone's storage is blocked."; redraw();
+      if (ui.mode === "list" && !list().length) close();
+    }
+  });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && ui.mode) close(); });
+
+  const api = {
+    panel, line, button, ask,
+    // for History, which knows a game by its record: is it paused, its Resume button, and dropping the paused copy with the record
+    has: rec => !!rec && list().some(p => p.rec === rec),
+    resumeButton: rec => { const p = list().find(x => x.rec === rec); return p ? `<button class="small" type="button" data-pz="resume" data-id="${e(p.id)}" id="pz-r-h-${e(p.id)}">Resume</button>` : ""; },
+    // changes every paused game, for an app that can rename a player everywhere: edit((state, summary) => {...})
+    edit: fn => { const all = raw() || []; all.filter(valid).forEach(p => fn(p.state, p.sum)); return !all.length || putList(all); },
+    forget: rec => { const p = list().find(x => x.rec === rec); return !p || remove(p.id); }
+  };
+  window.cardsPause = api; // the shared history block looks here, so it also works in an app without this module
+  tidy();
+  if (PZ.mount) PZ.mount(api);
+  return api;
+})();
+/* pause:js:end */
 /* ai:js:start */
 // Claude adapter: Cribbage. Rules questions, answered from the How to play.
 const AI = {

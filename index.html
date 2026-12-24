@@ -1430,19 +1430,27 @@ const pz = (() => {
   const without = id => (raw() || []).filter(p => !p || p.id !== id);
   const board = () => { try { return localStorage.getItem(PZ.key); } catch (err) { return null; } };
   const liveSaved = () => board() === JSON.stringify(state);
-  let seen = board(), moving = false;
+  let seen = board(), moving = false, quiet = 0;
+  // Changed by another page and not loaded here yet: nothing may be saved over it, not even by a clock running out in a
+  // hidden tab. Which tab of the app is open (state.tab) is saved too, but that alone is no change to the game.
+  const bare = t => { try { const s = JSON.parse(t); delete s.tab; return JSON.stringify(s); } catch (err) { return t; } };
+  const stale = () => { const now = board(); return !!now && now !== seen && bare(now) !== bare(seen); };
   // After a move, state.pzId is only still there if the spare copy couldn't be taken off the list: every save tries again.
   const appSave = save;
-  save = function () { const r = appSave.apply(this, arguments); seen = board(); if (state.pzId && !moving) tidy(); return r; };
+  save = function () { if (stale()) return location.reload(); const r = appSave.apply(this, arguments); seen = board(); if (state.pzId && !moving) tidy(); return r; };
   // Another tab, or a page brought back by Back, can hold an old copy of the game. If the saved game was changed elsewhere,
   // load it before anything is tapped here, or the old copy would be saved over it.
-  const catchUp = () => { const now = board(); if (!document.hidden && now && now !== seen) location.reload(); };
-  window.addEventListener("storage", ev => { if (ev.key === PZ.key) catchUp(); });
+  const catchUp = () => { if (!document.hidden && stale()) location.reload(); };
+  // (when both are on screen, only once the other one pauses for breath: a page saves as it loads, and that must not land on top of its next save)
+  window.addEventListener("storage", ev => { if (ev.key === PZ.key) { clearTimeout(quiet); quiet = setTimeout(() => { quiet = 0; catchUp(); }, 600); } });
   window.addEventListener("pageshow", ev => { if (ev.persisted) catchUp(); });
   document.addEventListener("visibilitychange", catchUp);
 
   // ----- pausing and resuming -----
   const FULL = "This phone's storage is full or blocked, so the game couldn't be saved.";
+  const ODD = "This game can't be paused: its save is missing something. Nothing has changed.";
+  // Would the game on the board be shown again once it's on the list? If not, it must stay where it is.
+  const canShelve = () => { try { return valid({ id: "-", state, sum: PZ.summary() }); } catch (err) { return false; } };
   // Writes the game on the board to the paused list. It's still on the board afterwards.
   function shelve() {
     const had = state.pzId, sum = clone(PZ.summary());
@@ -1459,8 +1467,9 @@ const pz = (() => {
   // Puts the board back as it was after a write failed partway.
   function undo(was, id) { state = was; save(); if (id && putList(without(id))) { delete state.pzId; save(); } render(); }
 
-  const move = fn => (...args) => { moving = true; try { return fn(...args); } finally { moving = false; } };
+  const move = fn => (...args) => { if (stale()) { location.reload(); return ""; } moving = true; try { return fn(...args); } finally { moving = false; } };
   const pause = move(() => {
+    if (!canShelve()) return ODD;
     const id = shelve();
     if (!id) return FULL + " Nothing has changed.";
     const was = clone(state);
@@ -1469,12 +1478,17 @@ const pz = (() => {
     window.scrollTo(0, 0);
     return "";
   });
-  const resume = move(id => {
-    if (!list().some(p => p.id === id)) return "That game isn't paused any more.";
+  // Puts another game on the board, pausing the one that's there: a paused one by its id, or any saved state the app has
+  // (Golf's History can rebuild one).
+  const resume = move(to => {
+    const id = typeof to === "string" ? to : "";
+    if (id && !list().some(p => p.id === id)) return "That game isn't paused any more.";
+    if (worthKeeping() && !canShelve()) return ODD;
     const swapped = worthKeeping() ? shelve() : "";
     if (swapped === null) return FULL + " Nothing has changed.";
-    const next = (raw() || []).find(p => p && p.id === id), was = clone(state);
-    state = clone(next.state); state.pzId = id;
+    const was = clone(state);
+    state = clone(id ? (raw() || []).find(p => p && p.id === id).state : to);
+    if (id) state.pzId = id; else delete state.pzId;
     PZ.clear(); save();
     if (!liveSaved()) { undo(was, swapped); return FULL + " Nothing has changed."; }
     tidy();
@@ -1518,7 +1532,8 @@ const pz = (() => {
   // For an app whose New game button isn't on the game screen.
   function button(text, cls) { return underWay() ? `<button type="button" class="${cls || "small ghost"}" data-pz="ask" id="pz-ask">${e(text || "Pause game")}</button>` : ""; }
 
-  function busyText() { if (ui.skipBusy || !worthKeeping() || !PZ.busy) return ""; try { return PZ.busy() || ""; } catch (err) { return ""; } }
+  // Asked of a finished game too: a score being fixed there is lost by a swap all the same.
+  function busyText() { if (ui.skipBusy || !playing() || !PZ.busy) return ""; try { return PZ.busy() || ""; } catch (err) { return ""; } }
   function sheet() {
     const err = ui.err ? `<p class="pz-err" role="alert">${e(ui.err)}</p>` : "";
     const big = (act, text, sub, cls) => `<button type="button" class="pz-big ${cls || ""}" data-pz="${act}" id="pz-${act}"><span>${text}</span>${sub ? `<small>${sub}</small>` : ""}</button>`;
@@ -1530,8 +1545,8 @@ const pz = (() => {
     }
     const busy = busyText();
     if (busy) return head("Finish this first?") + `<p class="pz-hint">You have ${e(busy)}. It won't be kept if you leave the game now.</p>` + big("close", "Go back to it", "", "primary") + big("drop", "Leave it out and go on");
-    if (ui.mode === "swap") return head("Switch games?") + err + big("swap", "Switch games", "This one is paused, just as it is", "primary") + big("close", "Keep playing");
-    return head("Start a new game?") + err + big("pause", "Pause this game", "Come back to it later, just as it is", "primary") + big("end", "End it", e(PZ.endNote || "Stop this game for good")) + big("close", "Keep playing");
+    if (ui.mode === "swap") return head("Switch games?") + err + big("swap", "Switch games", worthKeeping() ? "This one is paused, just as it is" : "", "primary") + big("close", "Keep playing");
+    return head(e(PZ.askTitle || "Start a new game?")) + err + big("pause", "Pause this game", "Come back to it later, just as it is", "primary") + big("end", "End it", e((typeof PZ.endNote === "function" ? PZ.endNote() : PZ.endNote) || "Stop this game for good")) + big("close", "Keep playing");
   }
   function draw(fresh) {
     let m = document.getElementById("pz-modal");
@@ -1544,11 +1559,13 @@ const pz = (() => {
     if (app) app.inert = true;
     const f = (!fresh && focus && document.getElementById(focus)) || document.getElementById("pz-title");
     if (f) f.focus({ preventScroll: true });
+    // A quick second tap where the sheet has just come up mustn't choose for anyone: New game used to take two taps.
+    if (fresh) { const s = m.firstElementChild; s.style.pointerEvents = "none"; setTimeout(() => { s.style.pointerEvents = ""; }, 500); }
   }
   function open(mode, more) { unconfirm(); Object.assign(ui, { mode, act: null, target: null, skipBusy: false, err: "", at: Date.now(), back: document.activeElement && document.activeElement.id }, more); draw(true); }
   function close() {
     const back = ui.back;
-    unconfirm(); ui.mode = ""; ui.err = ""; draw();
+    unconfirm(); ui.mode = ""; ui.err = ""; ui.skipBusy = false; draw(); // "leave it out" was about this once
     const f = back && document.getElementById(back); if (f) f.focus({ preventScroll: true });
   }
   const redraw = () => { if (ui.mode) draw(); render(); };
@@ -1559,10 +1576,10 @@ const pz = (() => {
   }
   const ask = act => open("ask", { act: act || null });
 
-  function tryResume(id) {
+  function tryResume(to) {
     // half-typed entries live outside the saved game, so ask before leaving one behind
-    if (busyText()) { open("swap", { target: id }); return; }
-    const err = resume(id);
+    if (busyText()) { open("swap", { target: to }); return; }
+    const err = resume(to);
     if (err) { ui.err = err; redraw(); if (!ui.mode && !document.getElementById("pz-panel")) open("list", { err }); } else close();
   }
 
@@ -1581,7 +1598,7 @@ const pz = (() => {
     if (a === "ask") ask();
     else if (a === "list") open("list");
     else if (a === "close" || (a === "shade" && ev.target === b && Date.now() - ui.at > 600)) close(); // a quick double tap on New game mustn't shut it again
-    else if (a === "drop") { ui.skipBusy = true; draw(true); }
+    else if (a === "drop") { ui.skipBusy = true; if (ui.mode === "swap" && !worthKeeping()) tryResume(ui.target); else draw(true); } // a finished game isn't paused, so there's nothing more to ask
     else if (a === "pause") { const err = pause(); if (err) { ui.err = err; draw(); } else close(); }
     else if (a === "end") { const act = ui.act; close(); if (PZ.end) PZ.end(act); else PZ.reset(); }
     else if (a === "resume") tryResume(id);
@@ -1600,8 +1617,12 @@ const pz = (() => {
     // for History, which knows a game by its record: is it paused, its Resume button, and dropping the paused copy with the record
     has: rec => !!rec && list().some(p => p.rec === rec),
     resumeButton: rec => { const p = list().find(x => x.rec === rec); return p ? `<button class="small" type="button" data-pz="resume" data-id="${e(p.id)}" id="pz-r-h-${e(p.id)}">Resume</button>` : ""; },
+    // for an app that can put back a game from its own History: open(state) pauses the game on the board first
+    open: tryResume,
+    // is this true of any paused game? some((state, summary) => ...). Look, don't change.
+    some: fn => (raw() || []).some(p => valid(p) && fn(p.state, p.sum)),
     // changes every paused game, for an app that can rename a player everywhere: edit((state, summary) => {...})
-    edit: fn => { const all = raw() || []; all.filter(valid).forEach(p => fn(p.state, p.sum)); return !all.length || putList(all); },
+    edit: fn => { const all = raw() || []; all.filter(valid).forEach(p => { fn(p.state, p.sum); if (PZ.note) p.sum.note = PZ.note(p.state); }); return !all.length || putList(all); },
     forget: rec => { const p = list().find(x => x.rec === rec); return !p || remove(p.id); }
   };
   window.cardsPause = api; // the shared history block looks here, so it also works in an app without this module

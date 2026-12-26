@@ -617,13 +617,14 @@ function countView(h, order){
   }
   return `<div class="panel">
     <div class="row"><h2 class="grow">${who}</h2><span class="bigcount num">${countPick!=null?countPick:""}</span></div>
+    ${h.ci === 0 ? `<div class="btnrow"><button data-act="backToPeg" id="backToPeg">← Back to pegging</button></div>` : ""}
     <div class="numpad">${pad}</div>
     <div class="btnrow">
       <button class="primary" data-act="commitCount" id="commitCount" ${countPick==null?"disabled":""}>${countPick==null?"Tap the count":`Score ${countPick} for ${SN(side)}`}</button>
     </div>
     <div class="btnrow">
       ${calc ? "" : `<button data-act="openCalc" id="openCalc">🃏 Check with the cards</button>`}
-      <button class="small" data-act="undo" id="undoCount" ${state.events.length?"":"disabled"}>${confirmKey==="undo"?"Tap to confirm":"Undo last score"}</button>
+      ${h.ci === 0 ? "" : `<button class="small" data-act="undo" id="undoCount">${confirmKey==="undo"?"Tap to confirm":"Undo last score"}</button>`}
     </div>
     ${checker}
     <p class="hint">19, 25, 26 and 27 are impossible hands, so they're crossed out. Saying “nineteen” is how cribbage players say zero.</p>
@@ -730,6 +731,7 @@ function guideView(){
       <ol><li>Set the cut card (optional). If it's a Jack, tap the his-heels button.</li>
       <li>During pegging, tap the points each time someone scores. The cheat sheet under the buttons has the common amounts.</li>
       <li>Tap “Done pegging.” The app walks through each hand in the right order, then the crib.</li>
+      <li>Tapped it too soon? Tap “Back to pegging.” It’s there until the first hand is counted; after that, undo back to the first hand to get it.</li>
       <li>Tap the count, or use “Check with the cards” to have the app score the hand for you.</li>
       <li>The game ends automatically the moment someone hits 121.</li></ol></section>
     <section><h3>Pause and come back</h3><p>To set a game aside, tap “New game,” then “Pause this game.” It's kept just as it is: the score, the dealer, whose count is next and the match. Paused games wait at the top of the setup screen, and any number can wait there. Tap “Resume” to pick one up. While you're playing, tap the “paused game” line above the board to switch: the game you're in is paused for you. Paused games stay on this phone and aren't part of a History backup.</p></section>
@@ -786,6 +788,7 @@ document.addEventListener("click", e => {
     case "heels": addEvent({ side:state.seats[h.dealer].side, pts:2, kind:"heels", who:h.dealer }); render(); break;
     case "peg": addEvent({ side:+b.dataset.i, pts:+b.dataset.v, kind:"peg" }); render(); break;
     case "donePeg": h.step = "count"; h.ci = 0; countPick = null; calc = null; save(); render(); break;
+    case "backToPeg": h.step = "peg"; countPick = null; calc = null; save(); render(); break;
     case "countPick": countPick = +b.dataset.v; render(); break;
     case "openCalc": calc = { cards:[], r:null }; render(); break;
     case "closeCalc": calc = null; render(); break;
@@ -800,12 +803,12 @@ document.addEventListener("click", e => {
     }
     case "undo": confirmThen("undo", () => {
       const ev = state.events.pop(); if (!ev) return;
-      if (ev.kind === "hand" || ev.kind === "crib"){
-        const nh = curHand();
-        if (hIdx() > ev.h && !state.events.some(x => x.h === hIdx()) && !nh.starter) state.hands.pop();
-        const hh = state.hands[ev.h]; hh.step = "count"; hh.ci = ev.ci;
-      }
-      countPick = null; calc = null; save(); render();
+      // go back to where that score was made. A later hand has nothing scored in it yet, so drop it, cut card and all
+      while (hIdx() > ev.h) state.hands.pop();
+      const hh = curHand();
+      if (ev.kind === "hand" || ev.kind === "crib"){ hh.step = "count"; hh.ci = ev.ci; }
+      else { hh.step = "peg"; hh.ci = 0; } // a pegged score or his heels
+      starterPick = null; countPick = null; calc = null; save(); render();
     }); break;
     case "rematch": {
       const w = winner(), t = totals();
